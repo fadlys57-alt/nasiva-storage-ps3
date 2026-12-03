@@ -22,8 +22,7 @@ PKGFILES    := ICON0.PNG
 
 CFLAGS      := -g -O2 -Wall -mcpu=cell $(MACHDEP) $(INCLUDE)
 CXXFLAGS    := $(CFLAGS)
-LDFLAGS     := $(MACHDEP) -Wl,-Map,$(notdir $@).map
-
+LDFLAGS     := $(MACHDEP) -L$(PSL1GHT)/ppu/lib -Wl,-Map,$(notdir $@).map
 LIBS        := -lrsx -lgcm_sys -lsysutil -lio -lsysmodule -lm
 
 ifneq ($(BUILD),$(notdir $(CURDIR)))
@@ -36,8 +35,7 @@ CFILES      := $(foreach dir,$(SOURCES),$(notdir $(wildcard $(dir)/*.c)))
 CPPFILES    := $(foreach dir,$(SOURCES),$(notdir $(wildcard $(dir)/*.cpp)))
 
 export OFILES := $(CPPFILES:.cpp=.o) $(CFILES:.c=.o)
-export INCLUDE := $(foreach dir,$(INCLUDES),-I$(CURDIR)/$(dir)) \
-                  -I$(CURDIR)/$(BUILD)
+export INCLUDE := $(foreach dir,$(INCLUDES),-I$(CURDIR)/$(dir)) -I$(CURDIR)/$(BUILD) -I$(PSL1GHT)/ppu/include
 
 .PHONY: $(BUILD) clean pkg
 
