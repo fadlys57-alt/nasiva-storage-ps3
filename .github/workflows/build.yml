@@ -14,7 +14,7 @@ jobs:
       - name: Install dependencies & PS3 Toolchain (PSL1GHT)
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends build-essential curl python-is-python3
+          sudo apt-get install -y --no-install-recommends build-essential curl python2
           sudo mkdir -p /ps3dev
           curl -sL https://github.com/bucanero/ps3toolchain/releases/download/ubuntu-latest-fad3b5fb/ps3dev-ubuntu-latest-2020-08-31.tar.gz | sudo tar xz -C /
 
