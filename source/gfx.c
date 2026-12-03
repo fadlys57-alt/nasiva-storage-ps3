@@ -125,8 +125,7 @@ int gfx_init(void) {
     void *host_addr = memalign(1024 * 1024, CB_SIZE);
     if (!host_addr) return -1;
 
-    g_ctx = rsxInit(CB_SIZE, 1024 * 1024, host_addr);
-    if (!g_ctx) return -2;
+    if (rsxInit(&g_ctx, CB_SIZE, 1024 * 1024, host_addr) != 0 || !g_ctx) return -2;
 
     videoConfiguration vconfig;
     memset(&vconfig, 0, sizeof(vconfig));
