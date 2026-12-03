@@ -49,7 +49,7 @@ clean:
 
 pkg: $(BUILD)
 	@mkdir -p pkg/USRDIR
-	@cp $(TARGET).self pkg/USRDIR/EBOOT.BIN
+	@make_self_npdrm $(BUILD)/$(TARGET).elf pkg/USRDIR/EBOOT.BIN $(CONTENTID)
 	@cp ICON0.PNG pkg/ICON0.PNG
 	@sfo.py --title "$(TITLE)" --appid "$(APPID)" -f $(PSL1GHT)/bin/sfo.xml pkg/PARAM.SFO
 	@pkg.py --contentid $(CONTENTID) pkg/ $(TARGET).pkg
