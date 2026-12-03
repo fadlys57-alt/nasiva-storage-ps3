@@ -2,17 +2,15 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <time.h>
-
-#ifndef HOST_TEST
-#include <sys/file.h>
-#include <sys/systime.h>
-#endif
+#include <strings.h>
+#include <dirent.h>
+#include <sys/stat.h>
+#include <sys/time.h>
+#include <unistd.h>
 
 int calc_percent_u64(uint64_t copied, uint64_t total) {
     if (total == 0) return 100;
     if (copied >= total) return 100;
-    /* Gunakan 64-bit atau floating point ganda agar tidak pernah overflow pada ISO > 4 GB */
     double pct = ((double)copied * 100.0) / (double)total;
     int ipct = (int)pct;
     if (ipct < 0) ipct = 0;
@@ -50,12 +48,10 @@ void format_eta_str(uint32_t seconds, char *out, size_t out_len) {
     }
 }
 
-#ifndef HOST_TEST
-
 static double get_time_sec(void) {
-    uint64_t sec = 0, nsec = 0;
-    sysGetCurrentTime(&sec, &nsec);
-    return (double)sec + ((double)nsec / 1e9);
+    struct timeval tv;
+    gettimeofday(&tv, NULL);
+    return (double)tv.tv_sec + ((double)tv.tv_usec / 1e6);
 }
 
 static int entry_cmp(const void *a, const void *b) {
@@ -80,8 +76,8 @@ int fs_list_dir(const char *path, FileEntry *entries, int max_entries) {
         for (int i = 0; i < num_devs && count < max_entries; i++) {
             char full[64];
             snprintf(full, sizeof(full), "/%s", devs[i]);
-            sysFSStat st;
-            if (sysFsStat(full, &st) == 0) {
+            struct stat st;
+            if (stat(full, &st) == 0) {
                 memset(&entries[count], 0, sizeof(FileEntry));
                 strncpy(entries[count].name, devs[i], sizeof(entries[count].name) - 1);
                 entries[count].is_dir = 1;
@@ -92,36 +88,33 @@ int fs_list_dir(const char *path, FileEntry *entries, int max_entries) {
         return count;
     }
 
-    s32 fd = -1;
-    if (sysFsOpendir(path, &fd) != 0) {
-        return 0;
-    }
+    DIR *dir = opendir(path);
+    if (!dir) return 0;
 
-    sysFSDirent dent;
-    u64 read_bytes = 0;
-    while (count < max_entries && sysFsReaddir(fd, &dent, &read_bytes) == 0 && read_bytes > 0) {
-        if (strcmp(dent.d_name, ".") == 0 || strcmp(dent.d_name, "..") == 0) {
+    struct dirent *dent = NULL;
+    while (count < max_entries && (dent = readdir(dir)) != NULL) {
+        if (strcmp(dent->d_name, ".") == 0 || strcmp(dent->d_name, "..") == 0) {
             continue;
         }
         memset(&entries[count], 0, sizeof(FileEntry));
-        strncpy(entries[count].name, dent.d_name, sizeof(entries[count].name) - 1);
+        strncpy(entries[count].name, dent->d_name, sizeof(entries[count].name) - 1);
 
         char full[MAX_PATH_LEN];
-        snprintf(full, sizeof(full), "%s/%s", path, dent.d_name);
-        sysFSStat st;
-        if (sysFsStat(full, &st) == 0) {
-            entries[count].is_dir = (st.st_mode & S_IFDIR) ? 1 : 0;
+        snprintf(full, sizeof(full), "%s/%s", path, dent->d_name);
+        struct stat st;
+        if (stat(full, &st) == 0) {
+            entries[count].is_dir = S_ISDIR(st.st_mode) ? 1 : 0;
             entries[count].size   = (uint64_t)st.st_size;
         } else {
-            entries[count].is_dir = (dent.d_type == DT_DIR) ? 1 : 0;
+            entries[count].is_dir = 0;
             entries[count].size   = 0;
         }
         count++;
     }
-    sysFsClosedir(fd);
+    closedir(dir);
 
     if (count > 1) {
-        qsort(entries, count, sizeof(FileEntry), entry_cmp);
+        qsort(entries, (size_t)count, sizeof(FileEntry), entry_cmp);
     }
     return count;
 }
@@ -138,44 +131,43 @@ int fs_mkdir_p(const char *path) {
     for (char *p = tmp + 1; *p; p++) {
         if (*p == '/') {
             *p = '\0';
-            sysFsMkdir(tmp, 0777);
+            mkdir(tmp, 0777);
             *p = '/';
         }
     }
-    sysFsMkdir(tmp, 0777);
+    mkdir(tmp, 0777);
     return 0;
 }
 
 int fs_delete_recursive(const char *path) {
-    sysFSStat st;
-    if (sysFsStat(path, &st) != 0) return -1;
+    struct stat st;
+    if (stat(path, &st) != 0) return -1;
 
-    if (!(st.st_mode & S_IFDIR)) {
-        return sysFsUnlink(path);
+    if (!S_ISDIR(st.st_mode)) {
+        return unlink(path);
     }
 
-    s32 fd = -1;
-    if (sysFsOpendir(path, &fd) != 0) return -1;
+    DIR *dir = opendir(path);
+    if (!dir) return -1;
 
-    sysFSDirent dent;
-    u64 read_bytes = 0;
-    while (sysFsReaddir(fd, &dent, &read_bytes) == 0 && read_bytes > 0) {
-        if (strcmp(dent.d_name, ".") == 0 || strcmp(dent.d_name, "..") == 0) continue;
+    struct dirent *dent = NULL;
+    while ((dent = readdir(dir)) != NULL) {
+        if (strcmp(dent->d_name, ".") == 0 || strcmp(dent->d_name, "..") == 0) continue;
         char child[MAX_PATH_LEN];
-        snprintf(child, sizeof(child), "%s/%s", path, dent.d_name);
+        snprintf(child, sizeof(child), "%s/%s", path, dent->d_name);
         fs_delete_recursive(child);
     }
-    sysFsClosedir(fd);
-    return sysFsRmdir(path);
+    closedir(dir);
+    return rmdir(path);
 }
 
 int fs_collect_copy_tasks(const char *src_path, const char *dst_path,
                           CopyTask *tasks, int *task_count, int max_tasks,
                           uint64_t *total_bytes_out) {
-    sysFSStat st;
-    if (sysFsStat(src_path, &st) != 0) return -1;
+    struct stat st;
+    if (stat(src_path, &st) != 0) return -1;
 
-    if (!(st.st_mode & S_IFDIR)) {
+    if (!S_ISDIR(st.st_mode)) {
         if (*task_count >= max_tasks) return -2;
         CopyTask *t = &tasks[*task_count];
         strncpy(t->src_path, src_path, MAX_PATH_LEN - 1);
@@ -190,20 +182,19 @@ int fs_collect_copy_tasks(const char *src_path, const char *dst_path,
 
     fs_mkdir_p(dst_path);
 
-    s32 fd = -1;
-    if (sysFsOpendir(src_path, &fd) != 0) return -1;
+    DIR *dir = opendir(src_path);
+    if (!dir) return -1;
 
-    sysFSDirent dent;
-    u64 read_bytes = 0;
-    while (sysFsReaddir(fd, &dent, &read_bytes) == 0 && read_bytes > 0) {
-        if (strcmp(dent.d_name, ".") == 0 || strcmp(dent.d_name, "..") == 0) continue;
+    struct dirent *dent = NULL;
+    while ((dent = readdir(dir)) != NULL) {
+        if (strcmp(dent->d_name, ".") == 0 || strcmp(dent->d_name, "..") == 0) continue;
         char next_src[MAX_PATH_LEN];
         char next_dst[MAX_PATH_LEN];
-        snprintf(next_src, sizeof(next_src), "%s/%s", src_path, dent.d_name);
-        snprintf(next_dst, sizeof(next_dst), "%s/%s", dst_path, dent.d_name);
+        snprintf(next_src, sizeof(next_src), "%s/%s", src_path, dent->d_name);
+        snprintf(next_dst, sizeof(next_dst), "%s/%s", dst_path, dent->d_name);
         fs_collect_copy_tasks(next_src, next_dst, tasks, task_count, max_tasks, total_bytes_out);
     }
-    sysFsClosedir(fd);
+    closedir(dir);
     return 0;
 }
 
@@ -239,7 +230,6 @@ int fs_execute_copy_queue(const CopyTask *tasks, int task_count, uint64_t total_
         strncpy(prog.current_name, slash ? (slash + 1) : task->src_path, sizeof(prog.current_name) - 1);
         prog.current_name[sizeof(prog.current_name) - 1] = '\0';
 
-        /* Pastikan folder tujuan ada */
         char dst_parent[MAX_PATH_LEN];
         strncpy(dst_parent, task->dst_path, sizeof(dst_parent) - 1);
         dst_parent[sizeof(dst_parent) - 1] = '\0';
@@ -249,35 +239,35 @@ int fs_execute_copy_queue(const CopyTask *tasks, int task_count, uint64_t total_
             fs_mkdir_p(dst_parent);
         }
 
-        /* Render segera di 0% untuk file baru */
         if (on_progress) on_progress(&prog, userdata);
 
-        s32 f_in = -1, f_out = -1;
-        if (sysFsOpen(task->src_path, SYS_O_RDONLY, &f_in, NULL, 0) != 0) {
+        FILE *f_in = fopen(task->src_path, "rb");
+        if (!f_in) {
             result = -2;
             break;
         }
-        if (sysFsOpen(task->dst_path, SYS_O_WRONLY | SYS_O_CREAT | SYS_O_TRUNC, &f_out, NULL, 0) != 0) {
-            sysFsClose(f_in);
+        FILE *f_out = fopen(task->dst_path, "wb");
+        if (!f_out) {
+            fclose(f_in);
             result = -3;
             break;
         }
 
-        u64 nread = 0, nwritten = 0;
-        while (sysFsRead(f_in, buf, COPY_BUF_SIZE, &nread) == 0 && nread > 0) {
+        size_t nread = 0;
+        while ((nread = fread(buf, 1, COPY_BUF_SIZE, f_in)) > 0) {
             if (check_cancel && check_cancel(userdata)) {
                 prog.cancelled = 1;
                 result = 1;
                 break;
             }
 
-            if (sysFsWrite(f_out, buf, nread, &nwritten) != 0 || nwritten != nread) {
+            if (fwrite(buf, 1, nread, f_out) != nread) {
                 result = -4;
                 break;
             }
 
-            prog.current_file_copied += (uint64_t)nwritten;
-            prog.total_copied        += (uint64_t)nwritten;
+            prog.current_file_copied += (uint64_t)nread;
+            prog.total_copied        += (uint64_t)nread;
 
             double now = get_time_sec();
             if ((now - last_ui_time) >= 0.12 || prog.current_file_copied >= prog.current_file_size) {
@@ -295,12 +285,11 @@ int fs_execute_copy_queue(const CopyTask *tasks, int task_count, uint64_t total_
             }
         }
 
-        sysFsClose(f_out);
-        sysFsClose(f_in);
+        fclose(f_out);
+        fclose(f_in);
 
         if (prog.cancelled) {
-            /* Hapus file parsial yang dibatalkan agar tidak korup */
-            sysFsUnlink(task->dst_path);
+            unlink(task->dst_path);
             break;
         }
         if (result != 0) break;
@@ -313,5 +302,3 @@ int fs_execute_copy_queue(const CopyTask *tasks, int task_count, uint64_t total_
     free(buf);
     return result;
 }
-
-#endif /* HOST_TEST */
