@@ -7,13 +7,18 @@
 #include <rsx/rsx.h>
 #include <sysutil/video.h>
 
-#define CB_SIZE (0x100000)
+#define HOST_SIZE (1024 * 1024)
+#define CMD_SIZE  (0x10000)
 
 static gcmContextData *g_ctx = NULL;
 static uint32_t *g_fb[2] = {NULL, NULL};
 static uint32_t  g_fb_offset[2] = {0, 0};
 static int       g_cur_buf = 0;
+static uint32_t  g_fb_w = SCREEN_W;
+static uint32_t  g_fb_h = SCREEN_H;
 static uint32_t  g_pitch = SCREEN_W * 4;
+static int       g_off_x = 0;
+static int       g_off_y = 0;
 
 /* Font bitmap 8x8 ASCII (karakter 32..126) - publik domain ringkas */
 static const uint8_t FONT8X8[95][8] = {
@@ -122,25 +127,45 @@ static void wait_flip(void) {
 }
 
 int gfx_init(void) {
-    void *host_addr = memalign(1024 * 1024, CB_SIZE);
+    void *host_addr = memalign(1024 * 1024, HOST_SIZE);
     if (!host_addr) return -1;
 
-    if (rsxInit(&g_ctx, CB_SIZE, 1024 * 1024, host_addr) != 0 || !g_ctx) return -2;
+    if (rsxInit(&g_ctx, CMD_SIZE, HOST_SIZE, host_addr) != 0 || !g_ctx) return -2;
+
+    videoState state;
+    videoResolution res;
+    memset(&state, 0, sizeof(state));
+    memset(&res, 0, sizeof(res));
+    videoGetState(0, 0, &state);
+    videoGetResolution(state.displayMode.resolution, &res);
+
+    g_fb_w  = (res.width  > 0) ? res.width  : SCREEN_W;
+    g_fb_h  = (res.height > 0) ? res.height : SCREEN_H;
+    g_pitch = g_fb_w * 4;
+    g_off_x = (g_fb_w > SCREEN_W) ? (int)(g_fb_w - SCREEN_W) / 2 : 0;
+    g_off_y = (g_fb_h > SCREEN_H) ? (int)(g_fb_h - SCREEN_H) / 2 : 0;
 
     videoConfiguration vconfig;
     memset(&vconfig, 0, sizeof(vconfig));
-    vconfig.resolution = VIDEO_RESOLUTION_720;
+    vconfig.resolution = state.displayMode.resolution;
     vconfig.format     = VIDEO_BUFFER_FORMAT_XRGB;
+    vconfig.aspect     = VIDEO_ASPECT_AUTO;
     vconfig.pitch      = g_pitch;
     videoConfigure(0, &vconfig, NULL, 0);
+
+    do {
+        usleep(10000);
+        videoGetState(0, 0, &state);
+    } while (state.state == 3);
 
     gcmSetFlipMode(GCM_FLIP_VSYNC);
 
     for (int i = 0; i < 2; i++) {
-        g_fb[i] = (uint32_t *)rsxMemalign(64, SCREEN_H * g_pitch);
+        g_fb[i] = (uint32_t *)rsxMemalign(64, g_fb_h * g_pitch);
         if (!g_fb[i]) return -3;
+        memset(g_fb[i], 0, g_fb_h * g_pitch);
         rsxAddressToOffset(g_fb[i], &g_fb_offset[i]);
-        gcmSetDisplayBuffer(i, g_fb_offset[i], g_pitch, SCREEN_W, SCREEN_H);
+        gcmSetDisplayBuffer(i, g_fb_offset[i], g_pitch, g_fb_w, g_fb_h);
     }
     gcmResetFlipStatus();
     g_cur_buf = 0;
@@ -156,20 +181,22 @@ void gfx_shutdown(void) {
 
 void gfx_clear(uint32_t color) {
     uint32_t *buf = g_fb[g_cur_buf];
-    int total = SCREEN_W * SCREEN_H;
-    for (int i = 0; i < total; i++) {
+    uint32_t total = g_fb_w * g_fb_h;
+    for (uint32_t i = 0; i < total; i++) {
         buf[i] = color;
     }
 }
 
 void gfx_rect(int x, int y, int w, int h, uint32_t color) {
+    x += g_off_x;
+    y += g_off_y;
     int x0 = x < 0 ? 0 : x;
     int y0 = y < 0 ? 0 : y;
-    int x1 = (x + w) > SCREEN_W ? SCREEN_W : (x + w);
-    int y1 = (y + h) > SCREEN_H ? SCREEN_H : (y + h);
+    int x1 = (x + w) > (int)g_fb_w ? (int)g_fb_w : (x + w);
+    int y1 = (y + h) > (int)g_fb_h ? (int)g_fb_h : (y + h);
     uint32_t *buf = g_fb[g_cur_buf];
     for (int row = y0; row < y1; row++) {
-        uint32_t *line = buf + row * SCREEN_W;
+        uint32_t *line = buf + row * g_fb_w;
         for (int col = x0; col < x1; col++) {
             line[col] = color;
         }
@@ -223,6 +250,7 @@ void gfx_progress_bar(int x, int y, int w, int h, int percent, uint32_t fill_col
 }
 
 void gfx_flip(void) {
+    gcmResetFlipStatus();
     gcmSetFlip(g_ctx, g_cur_buf);
     rsxFlushBuffer(g_ctx);
     gcmSetWaitFlip(g_ctx);
